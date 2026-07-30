@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>York 塔吊試算｜工地表格版 V5（現場版）</title>
+<style>
+:root{--line:#b8c0cc;--head:#e9eef5;--edit:#fff8d8;--bad:#ffe4e1;--ok:#e9f8ef;--text:#1d2939}
+*{box-sizing:border-box}
+body{margin:0;padding:14px;background:#f4f6f8;color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans TC",Arial,sans-serif}
+main{max-width:1280px;margin:auto}
+h1{font-size:20px;margin:0 0 14px}
+h2{font-size:16px;margin:18px 0 8px}
+.wrap{overflow:auto;background:white;border:1px solid var(--line);border-radius:8px}
+table{width:100%;border-collapse:collapse;min-width:850px}
+th,td{border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:6px;text-align:center}
+th:last-child,td:last-child{border-right:0}
+tr:last-child td{border-bottom:0}
+th{background:var(--head);font-size:13px;white-space:nowrap}
+td.name{font-weight:700;text-align:left;white-space:nowrap}
+input{width:100%;min-width:78px;border:1px solid #98a2b3;border-radius:5px;padding:8px 6px;font-size:15px;text-align:center;background:var(--edit)}
+input.chart-radius{min-width:125px}
+input:focus{outline:2px solid #2563eb;border-color:#2563eb}
+button{border:1px solid #98a2b3;background:white;border-radius:6px;padding:7px 10px;font-weight:700;cursor:pointer}
+.toolbar{display:flex;gap:8px;margin:8px 0}
+.status{margin-top:8px;padding:9px 10px;border-radius:6px;background:var(--ok);font-size:13px;white-space:pre-wrap}
+.status.bad{background:var(--bad);color:#9b1c1c}
+.small{font-size:12px;color:#667085;margin-top:6px}
+@media(max-width:640px){
+ body{padding:8px} h1{font-size:18px}
+ th,td{padding:5px} input{font-size:16px;padding:9px 5px}
+}
+</style>
+</head>
+<body>
+<main>
+<h1>York 塔吊試算｜工地表格版 V5（現場版）</h1>
+
+<h2>一、原廠吊重表</h2>
+<div class="wrap">
+<table id="chartTable">
+<thead><tr><th>工作半徑（m）</th><th>額定荷重（t）</th><th>操作</th></tr></thead>
+<tbody></tbody>
+</table>
+</div>
+<div class="toolbar">
+<button id="addChartRow">新增一列</button>
+<button id="resetAll">恢復原始資料</button>
+</div>
+<div class="small">吊重表改完後會自動重新計算。區間可輸入「2.5～16.03」。只做線性內插，不做外插。</div>
+
+<h2>二、荷重試驗流程表</h2>
+<div class="wrap">
+<table id="flowTable">
+<thead>
+<tr>
+<th>順序</th>
+<th>試驗項目</th>
+<th>起始半徑（m）</th>
+<th>110%半徑（m）</th>
+<th>125%半徑（m）</th>
+<th>理論重量（t）</th>
+<th>現場重量（t）</th>
+</tr>
+</thead>
+<tbody></tbody>
+</table>
+</div>
+<div id="status" class="status">V4：第二過力矩、遠端125%、遠端110%已改為獨立模式，可個別調整。</div>
+
+<div style="margin-top:12px;padding:10px;background:#eef7ff;border:1px solid #bcd4ff;border-radius:8px">
+<b>V5 更新項目</b><br>
+✔ 所有欄位皆可編輯<br>
+✔ 保留線性內插法<br>
+✔ 超出範圍時顯示警告<br>
+✔ 手機版介面優化<br>
+✔ 適用於不同塔吊吊重表
+</div>
+</main>
+
+<script>
+"use strict";
+
+const DEFAULT_CHART = [
+  {radius:"2.5～16.03", load:6.00},
+  {radius:"18", load:5.24},
+  {radius:"21", load:4.36},
+  {radius:"26", load:3.36},
+  {radius:"28", load:3.07},
+  {radius:"31", load:2.69},
+  {radius:"36", load:2.20}
+];
+
+const DEFAULT_FLOW = [
+  {id:"near125", name:"近端125%靜載", start:16.03, r110:"", r125:16.03, theory:7.50, actual:7.50},
+  {id:"near110", name:"近端110%動載", start:16.03, r110:16.03, r125:"", theory:6.60, actual:6.60},
+  {id:"over110", name:"110%超載功能測試", start:16.03, r110:16.03, r125:"", theory:6.60, actual:6.60},
+  {id:"moment1", name:"第一個過力矩", start:26.00, r110:26.00, r125:28.89, theory:3.696, actual:3.696},
+  {id:"moment2", name:"第二個過力矩", start:31.00, r110:32.94, r125:36.00, theory:2.75, actual:2.75},
+  {id:"far125", name:"遠端125%靜載", start:36.00, r110:"", r125:36.00, theory:2.75, actual:2.75},
+  {id:"far110", name:"遠端110%動載", start:36.00, r110:36.00, r125:"", theory:2.42, actual:2.42}
+];
+
+let flow = structuredClone(DEFAULT_FLOW);
+const $ = s => document.querySelector(s);
+const fmt = (n,d=2) => n==="" || n===null || !Number.isFinite(Number(n)) ? "" : Number(n).toFixed(d);
+const num = v => v==="" ? null : Number(v);
+
+function show(msg,bad=false){
+  const el=$("#status");
+  el.textContent=msg;
+  el.className="status"+(bad?" bad":"");
+}
+
+function parseRadius(text){
+  const s=String(text).trim().replace(/[～—–－]/g,"~");
+  if(s.includes("~")){
+    const [a,b]=s.split("~").map(Number);
+    if(!Number.isFinite(a)||!Number.isFinite(b)||a>b) throw Error("吊重表半徑區間格式錯誤");
+    return {min:a,max:b,range:true};
+  }
+  const v=Number(s);
+  if(!Number.isFinite(v)) throw Error("吊重表半徑格式錯誤");
+  return {min:v,max:v,range:false};
+}
+
+function getChart(){
+  const rows=[...$("#chartTable tbody").rows];
+  if(rows.length<2) throw Error("吊重表至少需要兩列");
+  const raw=rows.map(r=>{
+    const p=parseRadius(r.querySelector(".chart-radius").value);
+    const load=Number(r.querySelector(".chart-load").value);
+    if(!Number.isFinite(load)||load<=0) throw Error("額定荷重必須大於0");
+    return {...p,load};
+  }).sort((a,b)=>a.max-b.max);
+
+  const pts=[];
+  raw.forEach((x,i)=>{
+    if(i===0&&x.range){
+      pts.push({r:x.min,w:x.load});
+      if(x.max!==x.min) pts.push({r:x.max,w:x.load});
+    }else pts.push({r:x.max,w:x.load});
+  });
+  pts.sort((a,b)=>a.r-b.r);
+  for(let i=1;i<pts.length;i++){
+    if(pts[i].r<=pts[i-1].r) throw Error("吊重表半徑不可重複或倒序");
+  }
+  return pts;
+}
+
+function loadAtRadius(r){
+  const p=getChart();
+  if(r<p[0].r-1e-9 || r>p[p.length-1].r+1e-9) throw Error(`半徑 ${fmt(r)} m 超出原廠吊重表範圍（仍保留目前數值，請調整半徑或重量）`);
+  for(const x of p) if(Math.abs(r-x.r)<1e-9) return x.w;
+  for(let i=0;i<p.length-1;i++){
+    const a=p[i],b=p[i+1];
+    if(r>a.r&&r<b.r) return a.w+(r-a.r)*(b.w-a.w)/(b.r-a.r);
+  }
+  throw Error("無法取得該半徑的額定荷重");
+}
+
+function radiusAtLoad(w,outer=true){
+  const p=getChart();
+  const max=Math.max(...p.map(x=>x.w)), min=Math.min(...p.map(x=>x.w));
+  if(w>max+1e-9 || w<min-1e-9) throw Error(`所需額定荷重 ${fmt(w,3)} t 超出原廠吊重表範圍（仍保留目前數值，請調整半徑或重量）`);
+  const exact=p.filter(x=>Math.abs(x.w-w)<1e-9);
+  if(exact.length) return (outer?exact[exact.length-1]:exact[0]).r;
+  for(let i=0;i<p.length-1;i++){
+    const a=p[i],b=p[i+1];
+    if((w<a.w&&w>b.w)||(w>a.w&&w<b.w)){
+      return a.r+(a.w-w)*(b.r-a.r)/(a.w-b.w);
+    }
+  }
+  throw Error("無法反算工作半徑");
+}
+
+function previousChartRadius(r){
+  const p=getChart().filter(x=>x.r<r-1e-9);
+  return p.length?p[p.length-1].r:getChart()[0].r;
+}
+
+function renderChart(data){
+  const body=$("#chartTable tbody");
+  body.innerHTML="";
+  data.forEach(x=>{
+    const tr=document.createElement("tr");
+    tr.innerHTML=`<td><input class="chart-radius" value="${x.radius}"></td>
+      <td><input class="chart-load" type="number" step="0.01" value="${x.load}"></td>
+      <td><button class="remove">刪除</button></td>`;
+    tr.querySelector(".remove").onclick=()=>{
+      tr.remove();
+      try{rebuildFromChart()}catch(e){show(e.message,true)}
+    };
+    body.appendChild(tr);
+  });
+}
+
+function renderFlow(){
+  const body=$("#flowTable tbody");
+  body.innerHTML="";
+  flow.forEach((r,i)=>{
+    const tr=document.createElement("tr");
+    tr.dataset.id=r.id;
+    tr.innerHTML=`
+      <td>${i+1}</td>
+      <td class="name">${r.name}</td>
+      <td><input data-field="start" type="number" step="0.01" value="${fmt(r.start)}"></td>
+      <td><input data-field="r110" type="number" step="0.01" value="${fmt(r.r110)}"></td>
+      <td><input data-field="r125" type="number" step="0.01" value="${fmt(r.r125)}"></td>
+      <td><input data-field="theory" type="number" step="0.001" value="${fmt(r.theory,3)}"></td>
+      <td><input data-field="actual" type="number" step="0.001" value="${fmt(r.actual,3)}"></td>`;
+    body.appendChild(tr);
+  });
+}
+
+function setRow(id,patch){
+  const r=flow.find(x=>x.id===id);
+  Object.assign(r,patch);
+}
+
+function syncNear(weight,source){
+  if(source==="near125"){
+    const radius=radiusAtLoad(weight/1.25);
+    setRow("near125",{start:radius,r125:radius,theory:weight,actual:weight});
+  }else{
+    const radius=radiusAtLoad(weight/1.10);
+    setRow("near110",{start:radius,r110:radius,theory:weight,actual:weight});
+    setRow("over110",{start:radius,r110:radius,theory:weight,actual:weight});
+  }
+}
+
+function syncFarFromWeight(weight){
+  const farR=radiusAtLoad(weight/1.25);
+  const r110=radiusAtLoad(weight/1.10);
+  setRow("moment2",{r110:r110,r125:farR,theory:weight,actual:weight});
+  setRow("far125",{start:farR,r125:farR,theory:weight,actual:weight});
+  const far110=loadAtRadius(farR)*1.10;
+  setRow("far110",{start:farR,r110:farR,theory:far110,actual:far110});
+}
+
+function handleEdit(id,field,value){
+  const r=flow.find(x=>x.id===id);
+  if(value===null || !Number.isFinite(value)) throw Error("請輸入有效數字");
+
+  if(id==="near125"){
+    if(field==="start"||field==="r125"){
+      const w=loadAtRadius(value)*1.25;
+      setRow(id,{start:value,r125:value,theory:w,actual:w});
+    }else if(field==="theory"||field==="actual") syncNear(value,"near125");
+    else setRow(id,{[field]:value});
+  }
+  else if(id==="near110"||id==="over110"){
+    if(field==="start"||field==="r110"){
+      const w=loadAtRadius(value)*1.10;
+      setRow("near110",{start:value,r110:value,theory:w,actual:w});
+      setRow("over110",{start:value,r110:value,theory:w,actual:w});
+    }else if(field==="theory"||field==="actual") syncNear(value,"near110");
+    else{
+      setRow("near110",{[field]:value});
+      setRow("over110",{[field]:value});
+    }
+  }
+  else if(id==="moment1"){
+    if(field==="start"||field==="r110"){
+      const w=loadAtRadius(value)*1.10;
+      setRow(id,{start:value,r110:value,r125:radiusAtLoad(w/1.25),theory:w,actual:w});
+    }else if(field==="r125"){
+      const w=loadAtRadius(value)*1.25;
+      setRow(id,{r125:value,r110:radiusAtLoad(w/1.10),theory:w,actual:w});
+    }else{
+      setRow(id,{theory:value,actual:value,r110:radiusAtLoad(value/1.10),r125:radiusAtLoad(value/1.25)});
+    }
+  }
+  else if(id==="moment2"){
+    if(field==="start"){
+      setRow(id,{start:value});
+    }else if(field==="r110"){
+      const w=loadAtRadius(value)*1.10;
+      setRow(id,{r110:value});
+      syncFarFromWeight(w);
+    }else if(field==="r125"){
+      const w=loadAtRadius(value)*1.25;
+      syncFarFromWeight(w);
+    }else syncFarFromWeight(value);
+  }
+  else if(id==="far125"){
+    if(field==="start"||field==="r125"){
+      const w=loadAtRadius(value)*1.25;
+      syncFarFromWeight(w);
+    }else if(field==="theory"||field==="actual") syncFarFromWeight(value);
+    else setRow(id,{[field]:value});
+  }
+  else if(id==="far110"){
+    if(field==="start"||field==="r110"){
+      const w=loadAtRadius(value)*1.10;
+      setRow(id,{start:value,r110:value,theory:w,actual:w});
+    }else if(field==="theory"||field==="actual"){
+      const radius=radiusAtLoad(value/1.10);
+      setRow(id,{start:radius,r110:radius,theory:value,actual:value});
+    }else setRow(id,{[field]:value});
+  }
+}
+
+function rebuildFromChart(){
+  const p=getChart();
+  const maxW=Math.max(...p.map(x=>x.w));
+  const nearR=Math.max(...p.filter(x=>Math.abs(x.w-maxW)<1e-9).map(x=>x.r));
+  const farR=p[p.length-1].r, farW=p[p.length-1].w;
+  const middle=p.filter(x=>x.r>nearR&&x.r<farR);
+  const m1=middle.reduce((a,b)=>Math.abs(b.r-(nearR+farR)/2)<Math.abs(a.r-(nearR+farR)/2)?b:a);
+  const w1=m1.w*1.10;
+  const w2=farW*1.25;
+  flow=[
+    {id:"near125",name:"近端125%靜載",start:nearR,r110:"",r125:nearR,theory:maxW*1.25,actual:maxW*1.25},
+    {id:"near110",name:"近端110%動載",start:nearR,r110:nearR,r125:"",theory:maxW*1.10,actual:maxW*1.10},
+    {id:"over110",name:"110%超載功能測試",start:nearR,r110:nearR,r125:"",theory:maxW*1.10,actual:maxW*1.10},
+    {id:"moment1",name:"第一個過力矩",start:m1.r,r110:m1.r,r125:radiusAtLoad(w1/1.25),theory:w1,actual:w1},
+    {id:"moment2",name:"第二個過力矩",start:previousChartRadius(radiusAtLoad(w2/1.10)),r110:radiusAtLoad(w2/1.10),r125:farR,theory:w2,actual:w2},
+    {id:"far125",name:"遠端125%靜載",start:farR,r110:"",r125:farR,theory:w2,actual:w2},
+    {id:"far110",name:"遠端110%動載",start:farR,r110:farR,r125:"",theory:farW*1.10,actual:farW*1.10}
+  ];
+  renderFlow();
+  save();
+  show("已依修改後的原廠吊重表重新計算。");
+}
+
+function save(){
+  localStorage.setItem("YorkTowerFieldTable",JSON.stringify({
+    chart:[...$("#chartTable tbody").rows].map(r=>({
+      radius:r.querySelector(".chart-radius").value,
+      load:r.querySelector(".chart-load").value
+    })),
+    flow
+  }));
+}
+
+$("#flowTable").addEventListener("change",e=>{
+  if(!e.target.matches("input")) return;
+  const tr=e.target.closest("tr");
+  try{
+    handleEdit(tr.dataset.id,e.target.dataset.field,num(e.target.value));
+    renderFlow();
+    save();
+    show("已自動同步更新。");
+  }catch(err){
+    renderFlow();
+    show(err.message,true);
+  }
+});
+
+$("#chartTable").addEventListener("change",e=>{
+  if(!e.target.matches("input")) return;
+  try{rebuildFromChart()}catch(err){show(err.message,true)}
+});
+
+$("#addChartRow").onclick=()=>{
+  const body=$("#chartTable tbody");
+  const tr=document.createElement("tr");
+  tr.innerHTML=`<td><input class="chart-radius"></td>
+    <td><input class="chart-load" type="number" step="0.01"></td>
+    <td><button class="remove">刪除</button></td>`;
+  tr.querySelector(".remove").onclick=()=>tr.remove();
+  body.appendChild(tr);
+};
+
+$("#resetAll").onclick=()=>{
+  localStorage.removeItem("YorkTowerFieldTable");
+  renderChart(DEFAULT_CHART);
+  flow=structuredClone(DEFAULT_FLOW);
+  renderFlow();
+  show("已恢復原始資料。");
+};
+
+const saved=localStorage.getItem("YorkTowerFieldTable");
+if(saved){
+  try{
+    const s=JSON.parse(saved);
+    renderChart(s.chart?.length?s.chart:DEFAULT_CHART);
+    flow=s.flow?.length?s.flow:structuredClone(DEFAULT_FLOW);
+    renderFlow();
+  }catch{
+    renderChart(DEFAULT_CHART);
+    flow=structuredClone(DEFAULT_FLOW);
+    renderFlow();
+  }
+}else{
+  renderChart(DEFAULT_CHART);
+  renderFlow();
+}
+</script>
+</body>
+</html>
